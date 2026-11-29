@@ -73,13 +73,34 @@ typedef struct {
 #define GPIOF_DIS_CLOCK() (RCC->APB2ENR &= ~(1 << 7))	 // Disable clock for GPIOF
 #define GPIOG_DIS_CLOCK() (RCC->APB2ENR &= ~(1 << 8))	 // Disable clock for GPIOG
 
+// USART Control Clock
+#define USART1_EN_CLOCK() (RCC->APB2ENR |= (1U << 14))	  // Enable clock for USART1
+#define USART2_EN_CLOCK() (RCC->APB1ENR |= (1U << 17))	  // Enable clock for USART2
+#define USART3_EN_CLOCK() (RCC->APB1ENR |= (1U << 18))	  // Enable clock for USART3
+
+#define USART1_DIS_CLOCK() (RCC->APB2ENR &= ~(1U << 14))	// Disable clock for USART1
+#define USART2_DIS_CLOCK() (RCC->APB1ENR &= ~(1U << 17))	// Disable clock for USART2
+#define USART3_DIS_CLOCK() (RCC->APB1ENR &= ~(1U << 18))	// Disable clock for USART3
+
 typedef enum {
 	RCC_CLOCK_LOW,		 // HSE: 8 MHz
 	RCC_CLOCK_MEDIUM,	 // HSE 8 MHz x 4: 32 MHz
 	RCC_CLOCK_HIGH		 // HSE 8 MHz x 9: 72 MHz
 } RCC_ClockLevel_t;
 
+typedef struct {
+	uint32_t sysclk_hz;
+	uint32_t hclk_hz;
+	uint32_t pclk1_hz;
+	uint32_t pclk2_hz;
+} RCC_Clocks_t;
+
 int RCC_Init(RCC_ClockLevel_t level);
 int RCC_DeInit();
+void Set_RCC_Clock(RCC_ClockLevel_t level);
+uint32_t RCC_GetSYSCLKHz(void);
+uint32_t RCC_GetHCLKHz(void);
+uint32_t RCC_GetPCLK1Hz(void);
+uint32_t RCC_GetPCLK2Hz(void);
 
 #endif	  //__RCC__

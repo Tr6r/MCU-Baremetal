@@ -1,6 +1,8 @@
 #include "rcc.h"
 #include "common.h"
 
+static RCC_Clocks_t rcc_clocks;
+
 int RCC_Init(RCC_ClockLevel_t level) {
 	uint32_t latency;
 	uint32_t pll_mul = 0;
@@ -83,4 +85,36 @@ int RCC_DeInit(void) {
 	FLASH_ACR &= ~FLASH_LATENCY_MASK;
 
 	return HAL_OK;
+}
+
+void Set_RCC_Clock(RCC_ClockLevel_t level) {
+	switch (level) {
+	case RCC_CLOCK_LOW:
+		rcc_clocks = (RCC_Clocks_t){8000000U, 8000000U, 8000000U, 8000000U};
+		break;
+
+	case RCC_CLOCK_MEDIUM:
+		rcc_clocks = (RCC_Clocks_t){32000000U, 32000000U, 32000000U, 32000000U};
+		break;
+
+	case RCC_CLOCK_HIGH:
+		rcc_clocks = (RCC_Clocks_t){72000000U, 72000000U, 36000000U, 72000000U};
+		break;
+
+	default:
+		break;
+	}
+}
+
+uint32_t RCC_GetSYSCLKHz(void) {
+	return rcc_clocks.sysclk_hz;
+}
+uint32_t RCC_GetHCLKHz(void) {
+	return rcc_clocks.hclk_hz;
+}
+uint32_t RCC_GetPCLK1Hz(void) {
+	return rcc_clocks.pclk1_hz;
+}
+uint32_t RCC_GetPCLK2Hz(void) {
+	return rcc_clocks.pclk2_hz;
 }
