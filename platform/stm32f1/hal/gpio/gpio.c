@@ -54,10 +54,10 @@ int GPIO_Init(GPIO_TypeDef *instance, GPIO_Pin_t pin, GPIO_Mode_t mode, GPIO_CNF
 
 void GPIO_WritePin(GPIO_TypeDef *Instance, GPIO_Pin_t Pin, GPIO_State_t State) {
 	if (State == GPIO_LOW) {
-		Instance->ODR |= (1 << Pin);
+		Instance->ODR &= ~(1U << Pin);
 	}
 	else {
-		Instance->ODR &= ~(1 << Pin);
+		Instance->ODR |= (1U << Pin);
 	}
 }
 
