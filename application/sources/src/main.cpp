@@ -9,10 +9,14 @@ extern "C" {
 #include "task_list.h"
 
 extern "C" int main_app(void) {
-	if (RCC_Init(RCC_CLOCK_LOW)) {
+	RCC_ClockLevel_t clock_level = RCC_CLOCK_LOW;
+
+	if (RCC_Init(clock_level)) {
 		return -1;
 	}
-	if (SYSTICK_Init(RCC_CLOCK_LOW)) {
+	Set_RCC_Clock(clock_level);
+
+	if (SYSTICK_Init(clock_level)) {
 		return -1;
 	}
 
