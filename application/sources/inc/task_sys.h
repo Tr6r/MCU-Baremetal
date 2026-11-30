@@ -2,6 +2,10 @@
 #define __TASK_SYS__
 
 #include "task.h"
+typedef enum {
+	UART_TEST = 0,
+	SYS_EVENT_COUNT
+} sys_event_id;
 
 class TaskSys : public Task {
 public:

@@ -1,14 +1,11 @@
 extern "C" {
-#include "eeproom.h"
 #include "scb.h"
+#include "eeproom.h"
+#include "usart.h"
 }
 
 #include "task_sys.h"
 #include "task_list.h"
-
-extern "C" {
-#include "scb.h"
-}
 
 static volatile uint32_t fw_update_requested = 0;
 static volatile uint32_t ready_mask			 = 0;
@@ -48,6 +45,8 @@ bool TaskSys::fw_update_requested() {
 
 void TaskSys::init() {
 	build_required_ready_mask();
+	USART_Init(USART_ID_1, 9600U);
+	add_task_event(UART_TEST, 1000, EVENT_MODE_PERIOD);
 }
 
 void TaskSys::build_required_ready_mask() {
@@ -60,16 +59,36 @@ void TaskSys::build_required_ready_mask() {
 	}
 }
 
+static void send_uart() {
+	static const char message[] = "STM32F103 USART1 OK\r\n";
+
+	for (uint32_t i = 0; message[i] != '\0'; ++i) {
+		if (USART_Transmit_Byte(USART_ID_1, (uint8_t)message[i]) != HAL_OK) {
+			return;
+		}
+	}
+}
+
 void TaskSys::main_handler() {
 	if (fw_update_requested_ != 0 && (ready_mask & required_ready_mask_) == required_ready_mask_) {
 		SCB_SystemReset();
 	}
-	baros_delay(999);
+	uint8_t received;
+	if (USART_Receive_Byte(USART_ID_1, &received) == HAL_OK) {
+		USART_Transmit_Byte(USART_ID_1, received);
+	}
+	// baros_delay(999);
 }
 
 void TaskSys::on_event(uint32_t id, void *argument) {
-	(void)id;
-	(void)argument;
+	switch (id) {
+	case UART_TEST: {
+		send_uart();
+		break;
+	}
+	default:
+		break;
+	}
 }
 
 extern "C" void task_sys_handler(void *argument) {

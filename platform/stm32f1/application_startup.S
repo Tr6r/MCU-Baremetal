@@ -23,6 +23,15 @@ g_pfnVectors:
     .word PendSV_Handler   /* PendSV */
     .word SysTick_Handler  /* SysTick */
 
+    /* External IRQ 0–36 */
+    .rept 37
+    .word Default_Handler
+    .endr
+
+    /* External IRQ 37–39 */
+    .word USART1_IRQHandler
+    .word USART2_IRQHandler
+    .word USART3_IRQHandler
 
 .section .text.Reset_Handler, "ax", %progbits
 .balign 4

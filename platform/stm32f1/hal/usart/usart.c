@@ -3,12 +3,20 @@
 #include "gpio.h"
 #include "usart.h"
 
-#define USART_SR_RX_ERRORS (USART_SR_PE | USART_SR_FE | USART_SR_NE | USART_SR_ORE)
+static USART_Ring_Buffer_t usart_rx_buffers[USART_ID_COUNT];
 
 static int PR_USART_Select(USART_Id_t id, USART_TypeDef **usart, uint32_t *pclk_hz);
 static int PR_USART_CalcBRR(uint32_t pclk_hz, uint32_t baudrate, uint32_t *brr);
 static void PR_USART_InitPinsAndEnableClock(USART_Id_t id);
-static USART_TypeDef *PR_USART_GetInstance(USART_Id_t id);
+static USART_TypeDef *USART_GetInstance(USART_Id_t id);
+static uint32_t USART_IrqMask(USART_Id_t id);
+static void USART_Rx_PushByte(USART_Id_t id, uint8_t data);
+static void USART_Rx_Handler(USART_Id_t id);
+static int USART_Rx_PopByte(USART_Id_t id, uint8_t *data);
+
+static uint32_t USART_IrqMask(USART_Id_t id) {
+	return 1U << (5U + (uint32_t)id);
+}
 
 int USART_Init(USART_Id_t id, uint32_t baudrate) {
 	USART_TypeDef *usart;
@@ -19,12 +27,22 @@ int USART_Init(USART_Id_t id, uint32_t baudrate) {
 		return HAL_INVALID;
 	}
 
+	uint32_t irq_mask = USART_IrqMask(id);
+	NVIC_ICER1 = irq_mask;
 	PR_USART_InitPinsAndEnableClock(id);
 	usart->CR1 = 0U;
 	usart->CR2 = 0U;
 	usart->CR3 = 0U;
 	usart->BRR = brr;
-	usart->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
+
+	USART_Ring_Buffer_t *rx = &usart_rx_buffers[id];
+	rx->head = 0U;
+	rx->tail = 0U;
+	rx->overflow_count = 0U;
+
+	NVIC_ICPR1 = irq_mask;
+	usart->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE;
+	NVIC_ISER1 = irq_mask;
 
 	return HAL_OK;
 }
@@ -87,7 +105,7 @@ static void PR_USART_InitPinsAndEnableClock(USART_Id_t id) {
 	}
 }
 
-static USART_TypeDef *PR_USART_GetInstance(USART_Id_t id) {
+static USART_TypeDef *USART_GetInstance(USART_Id_t id) {
 	switch (id) {
 	case USART_ID_1:
 		return USART1;
@@ -101,14 +119,17 @@ static USART_TypeDef *PR_USART_GetInstance(USART_Id_t id) {
 }
 
 int USART_DeInit(USART_Id_t id) {
-	USART_TypeDef *usart = PR_USART_GetInstance(id);
+	USART_TypeDef *usart = USART_GetInstance(id);
 	if (usart == NULL) {
 		return HAL_INVALID;
 	}
 
+	uint32_t irq_mask = USART_IrqMask(id);
+	NVIC_ICER1 = irq_mask;
 	usart->CR1 = 0U;
 	usart->CR2 = 0U;
 	usart->CR3 = 0U;
+	NVIC_ICPR1 = irq_mask;
 
 	switch (id) {
 	case USART_ID_1:
@@ -127,8 +148,8 @@ int USART_DeInit(USART_Id_t id) {
 	return HAL_OK;
 }
 
-int USART_TransmitByte(USART_Id_t id, uint8_t data, uint32_t timeout) {
-	USART_TypeDef *usart = PR_USART_GetInstance(id);
+int USART_Transmit_Byte(USART_Id_t id, uint8_t data) {
+	USART_TypeDef *usart = USART_GetInstance(id);
 	if (usart == NULL) {
 		return HAL_INVALID;
 	}
@@ -136,7 +157,7 @@ int USART_TransmitByte(USART_Id_t id, uint8_t data, uint32_t timeout) {
 		return HAL_NG;
 	}
 
-	int result = HAL_WaitBits(&usart->SR, USART_SR_TXE, USART_SR_TXE, timeout);
+	int result = HAL_WaitBits(&usart->SR, USART_SR_TXE, USART_SR_TXE, USART_TIMEOUT);
 	if (result != HAL_OK) {
 		return result;
 	}
@@ -145,8 +166,47 @@ int USART_TransmitByte(USART_Id_t id, uint8_t data, uint32_t timeout) {
 	return HAL_OK;
 }
 
-int USART_ReceiveByte(USART_Id_t id, uint8_t *data, uint32_t timeout) {
-	USART_TypeDef *usart = PR_USART_GetInstance(id);
+static void USART_Rx_PushByte(USART_Id_t id, uint8_t data) {
+	USART_Ring_Buffer_t *rx = &usart_rx_buffers[id];
+	uint16_t next			= (uint16_t)((rx->head + 1U) % USART_RX_BUFFER_SIZE);
+
+	if (next == rx->tail) {
+		rx->overflow_count++;
+		return;
+	}
+
+	rx->buffer[rx->head] = data;
+	rx->head			 = next;
+}
+
+static void USART_Rx_Handler(USART_Id_t id) {
+	USART_TypeDef *usart = USART_GetInstance(id);
+	uint32_t status		 = usart->SR;
+
+	if ((status & (USART_SR_RXNE | USART_SR_RX_ERRORS)) == 0U) {
+		return;
+	}
+
+	uint8_t data = (uint8_t)usart->DR;
+	if ((status & USART_SR_RX_ERRORS) == 0U) {
+		USART_Rx_PushByte(id, data);
+	}
+}
+
+static int USART_Rx_PopByte(USART_Id_t id, uint8_t *data) {
+	USART_Ring_Buffer_t *rx = &usart_rx_buffers[id];
+
+	if (rx->tail == rx->head) {
+		return HAL_TIMEOUT;
+	}
+
+	*data	 = rx->buffer[rx->tail];
+	rx->tail = (uint16_t)((rx->tail + 1U) % USART_RX_BUFFER_SIZE);
+	return HAL_OK;
+}
+
+int USART_Receive_Byte(USART_Id_t id, uint8_t *data) {
+	USART_TypeDef *usart = USART_GetInstance(id);
 	if (usart == NULL || data == NULL) {
 		return HAL_INVALID;
 	}
@@ -154,18 +214,17 @@ int USART_ReceiveByte(USART_Id_t id, uint8_t *data, uint32_t timeout) {
 		return HAL_NG;
 	}
 
-	for (uint32_t i = 0; i < timeout; ++i) {
-		uint32_t status = usart->SR;
+	return USART_Rx_PopByte(id, data);
+}
 
-		if ((status & USART_SR_RX_ERRORS) != 0U) {
-			(void)usart->DR;	// Đọc SR rồi DR để xóa cờ lỗi
-			return HAL_NG;
-		}
-		if ((status & USART_SR_RXNE) != 0U) {
-			*data = (uint8_t)usart->DR;
-			return HAL_OK;
-		}
-	}
+void USART1_IRQHandler(void) {
+	USART_Rx_Handler(USART_ID_1);
+}
 
-	return HAL_TIMEOUT;
+void USART2_IRQHandler(void) {
+	USART_Rx_Handler(USART_ID_2);
+}
+
+void USART3_IRQHandler(void) {
+	USART_Rx_Handler(USART_ID_3);
 }
