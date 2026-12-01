@@ -30,7 +30,7 @@ firmware: $(ELF) $(BIN)
 $(HAL_LIB): $(HAL_INPUTS)
 	$(MAKE) -C $(HAL_ROOT) all
 
-$(ELF): $(STARTUP) $(BAROS_SOURCES) $(APP_SOURCES) $(LINKER_SCRIPT) $(HAL_LIB) Makefile baros/Makefile sources/Makefile ../config.mk
+$(ELF): $(STARTUP) $(BAROS_SOURCES) $(APP_SOURCES) $(LINKER_SCRIPT) $(HAL_LIB) Makefile baros/Makefile sources/Makefile ../driver/Makefile ../config.mk
 	@mkdir -p $(BUILD_DIR)
 	@set -eu; \
 	 objs="$(BUILD_DIR)/startup.o"; \
