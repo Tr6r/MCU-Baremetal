@@ -1,5 +1,143 @@
 #include "esp8266_wifi.h"
 
+extern "C" {
+#include "baros.h"
+}
+
+static bool text_equals(const char *left, const char *right);
+static void handle_line(esp8266_cmd_ctx_t *cmd, bool *connected);
+static void build_join(char *out, uint32_t cap, const char *ssid, const char *password);
+
+static const wifi_action_fn ACTION_TABLE[WIFI_ACT_COUNT] = {
+	[WIFI_CHECK_AT]		 = Esp8266Wifi::check_at,
+	[WIFI_CONNECT_AP]	 = Esp8266Wifi::connect,
+	[WIFI_DISCONNECT_AP] = Esp8266Wifi::disconnect,
+};
+
+bool WifiCmdQueue::push(wifi_action_id_e id) {
+	uint16_t next = (uint16_t)((tail_ + 1U) % ESP8266_CMD_QUEUE_SIZE);
+	if (next == head_) {
+		return false;
+	}
+	slots_[tail_].id   = id;
+	slots_[tail_].step = 0U;
+	tail_			   = next;
+	return true;
+}
+
+wifi_action_t *WifiCmdQueue::current() {
+	if (head_ == tail_) {
+		return nullptr;
+	}
+	return &slots_[head_];
+}
+
+void WifiCmdQueue::pop() {
+	if (head_ == tail_) {
+		return;
+	}
+	head_ = (uint16_t)((head_ + 1U) % ESP8266_CMD_QUEUE_SIZE);
+}
+
+int Esp8266Wifi::init(USART_Id_t usart, uint32_t baudrate) {
+	int result = USART_Init(usart, baudrate);
+	if (result != HAL_OK) {
+		return result;
+	}
+
+	usart_				 = usart;
+	cmd_.response[0]	 = '\0';
+	cmd_.response_length = 0U;
+	cmd_.deadline_ms	 = 0U;
+	cmd_.state			 = COMMAND_STATE_IDLE;
+	now_ms_				 = 0U;
+	ssid_				 = nullptr;
+	password_			 = nullptr;
+	line_[0]			 = '\0';
+	wifi_state_			 = WIFI_STATE_IDLE;
+	wifi_connected_		 = false;
+	queue_.reset();
+	return HAL_OK;
+}
+
+void Esp8266Wifi::set_credentials(const char *ssid, const char *password) {
+	ssid_	  = ssid;
+	password_ = password;
+}
+
+bool Esp8266Wifi::request(wifi_action_id_e id) {
+	return queue_.push(id);
+}
+
+void Esp8266Wifi::poll(wifi_action_id_e &id, command_state_e &state, uint32_t now_ms) {
+	now_ms_ = now_ms;
+	pump_rx();
+
+	if (cmd_.state == COMMAND_STATE_WAITING && (int32_t)(now_ms_ - cmd_.deadline_ms) >= 0) {
+		cmd_.state = COMMAND_STATE_TIMEOUT;
+	}
+
+	wifi_action_t *act = queue_.current();
+	if (act == nullptr) {
+		state = COMMAND_STATE_IDLE;
+		return;
+	}
+
+	command_state_e result = ACTION_TABLE[act->id](this, act);
+	if (result == COMMAND_STATE_WAITING) {
+		state = COMMAND_STATE_WAITING;
+		return;
+	}
+
+	id	  = act->id;
+	state = result;
+	queue_.pop();
+}
+
+void Esp8266Wifi::pump_rx() {
+	uint8_t byte;
+	while (USART_Receive_Byte(usart_, &byte) == HAL_OK) {
+		if (byte == '\r') {
+			continue;
+		}
+		if (byte == '\n') {
+			handle_line(&cmd_, &wifi_connected_);
+			cmd_.response_length = 0U;
+			cmd_.response[0]	 = '\0';
+			continue;
+		}
+		if (cmd_.response_length >= sizeof(cmd_.response) - 1U) {
+			cmd_.response_length = 0U;
+			if (cmd_.state == COMMAND_STATE_WAITING) {
+				cmd_.state = COMMAND_STATE_ERROR;
+			}
+			continue;
+		}
+		cmd_.response[cmd_.response_length++] = (char)byte;
+	}
+}
+
+void Esp8266Wifi::send_cmd(const char *text, uint32_t timeout_ms) {
+	uint8_t byte;
+	while (USART_Receive_Byte(usart_, &byte) == HAL_OK) {}
+
+	for (uint32_t i = 0U; text[i] != '\0'; i++) {
+		if (USART_Transmit_Byte(usart_, (uint8_t)text[i]) != HAL_OK) {
+			cmd_.state = COMMAND_STATE_ERROR;
+			return;
+		}
+	}
+	if (USART_Transmit_Byte(usart_, '\r') != HAL_OK || USART_Transmit_Byte(usart_, '\n') != HAL_OK) {
+		cmd_.state = COMMAND_STATE_ERROR;
+		return;
+	}
+
+	cmd_.response_length = 0U;
+	cmd_.response[0]	 = '\0';
+	cmd_.deadline_ms	 = now_ms_ + timeout_ms;
+	cmd_.state			 = COMMAND_STATE_WAITING;
+}
+
 static bool text_equals(const char *left, const char *right) {
 	while (*left != '\0' && *right != '\0') {
 		if (*left++ != *right++) {
@@ -9,189 +147,131 @@ static bool text_equals(const char *left, const char *right) {
 	return *left == *right;
 }
 
-static bool append_char(char *buffer, uint32_t *length, char value) {
-	if (*length >= ESP8266_MAX_COMMAND_LENGTH) {
-		return false;
+static void handle_line(esp8266_cmd_ctx_t *cmd, bool *connected) {
+	cmd->response[cmd->response_length] = '\0';
+	if (text_equals(cmd->response, "WIFI CONNECTED") || text_equals(cmd->response, "WIFI GOT IP")) {
+		*connected = true;
 	}
-	buffer[(*length)++] = value;
-	return true;
-}
-
-static bool append_text(char *buffer, uint32_t *length, const char *text) {
-	while (*text != '\0') {
-		if (!append_char(buffer, length, *text++)) {
-			return false;
-		}
-	}
-	return true;
-}
-
-static bool append_quoted(char *buffer, uint32_t *length, const char *text) {
-	if (!append_char(buffer, length, '"')) {
-		return false;
-	}
-	while (*text != '\0') {
-		if ((*text == '"' || *text == '\\' || *text == ',') && !append_char(buffer, length, '\\')) {
-			return false;
-		}
-		if (!append_char(buffer, length, *text++)) {
-			return false;
-		}
-	}
-	return append_char(buffer, length, '"');
-}
-
-int Esp8266Wifi::init(USART_Id_t usart, uint32_t baudrate) {
-	int result = USART_Init(usart, baudrate);
-	if (result != HAL_OK) {
-		return result;
+	else if (text_equals(cmd->response, "WIFI DISCONNECT")) {
+		*connected = false;
 	}
 
-	this->usart			= usart;
-	response_[0]		= '\0';
-	response_length_	= 0U;
-	deadline_ms_		= 0U;
-	command_timeout_ms_ = ESP8266_COMMAND_TIMEOUT_MS;
-	status_				= CommandStatus::Idle;
-	wifi_connected_		= false;
-	timer_started_		= false;
-	return HAL_OK;
-}
-
-int Esp8266Wifi::send_command(const char *command) {
-	if (command == nullptr) {
-		return HAL_INVALID;
-	}
-	if (status_ == CommandStatus::Waiting) {
-		return HAL_NG;
-	}
-
-	uint32_t length = 0U;
-	while (command[length] != '\0') {
-		if (length >= ESP8266_MAX_COMMAND_LENGTH || command[length] == '\r' || command[length] == '\n') {
-			return HAL_INVALID;
-		}
-		length++;
-	}
-	if (length == 0U) {
-		return HAL_INVALID;
-	}
-
-	for (uint32_t i = 0U; i < length; i++) {
-		int result = USART_Transmit_Byte(usart, (uint8_t)command[i]);
-		if (result != HAL_OK) {
-			status_ = CommandStatus::Error;
-			return result;
-		}
-	}
-	if (USART_Transmit_Byte(usart, '\r') != HAL_OK || USART_Transmit_Byte(usart, '\n') != HAL_OK) {
-		status_ = CommandStatus::Error;
-		return HAL_NG;
-	}
-
-	response_length_	= 0U;
-	response_[0]		= '\0';
-	command_timeout_ms_ = ESP8266_COMMAND_TIMEOUT_MS;
-	timer_started_		= false;
-	status_				= CommandStatus::Waiting;
-	return HAL_OK;
-}
-
-void Esp8266Wifi::poll(uint32_t now_ms) {
-	if (status_ == CommandStatus::Waiting && !timer_started_) {
-		deadline_ms_   = now_ms + command_timeout_ms_;
-		timer_started_ = true;
-	}
-
-	uint8_t byte;
-	int result;
-	while ((result = USART_Receive_Byte(usart, &byte)) == HAL_OK) {
-		handle_byte(byte);
-	}
-	if (result != HAL_TIMEOUT && status_ == CommandStatus::Waiting) {
-		status_ = CommandStatus::Error;
-	}
-	if (status_ == CommandStatus::Waiting && (int32_t)(now_ms - deadline_ms_) >= 0) {
-		status_ = CommandStatus::Timeout;
-	}
-}
-
-void Esp8266Wifi::handle_byte(uint8_t byte) {
-	if (byte == '\r') {
+	if (cmd->state != COMMAND_STATE_WAITING) {
 		return;
 	}
-	if (byte == '\n') {
-		handle_line();
-		response_length_ = 0U;
-		response_[0]	 = '\0';
-		return;
+	if (text_equals(cmd->response, "OK")) {
+		cmd->state = COMMAND_STATE_OK;
 	}
-	if (response_length_ >= sizeof(response_) - 1U) {
-		response_length_ = 0U;
-		if (status_ == CommandStatus::Waiting) {
-			status_ = CommandStatus::Error;
-		}
-		return;
-	}
-	response_[response_length_++] = (char)byte;
-}
-
-void Esp8266Wifi::handle_line() {
-	response_[response_length_] = '\0';
-	if (text_equals(response_, "WIFI CONNECTED") || text_equals(response_, "WIFI GOT IP")) {
-		wifi_connected_ = true;
-	}
-	else if (text_equals(response_, "WIFI DISCONNECT")) {
-		wifi_connected_ = false;
-	}
-
-	if (status_ != CommandStatus::Waiting) {
-		return;
-	}
-	if (text_equals(response_, "OK")) {
-		status_ = CommandStatus::Ok;
-	}
-	else if (text_equals(response_, "ERROR") || text_equals(response_, "FAIL")) {
-		status_ = CommandStatus::Error;
+	else if (text_equals(cmd->response, "ERROR") || text_equals(cmd->response, "FAIL")) {
+		cmd->state = COMMAND_STATE_ERROR;
 	}
 }
 
-CommandStatus Esp8266Wifi::status() const {
-	return status_;
+static void build_join(char *out, uint32_t cap, const char *ssid, const char *password) {
+	const char *prefix = "AT+CWJAP=";
+	uint32_t n		   = 0U;
+
+	for (uint32_t i = 0U; prefix[i] != '\0' && n < cap - 1U; i++) {
+		out[n++] = prefix[i];
+	}
+	if (n < cap - 1U) {
+		out[n++] = '"';
+	}
+	for (uint32_t i = 0U; ssid != nullptr && ssid[i] != '\0' && n < cap - 1U; i++) {
+		out[n++] = ssid[i];
+	}
+	if (n < cap - 1U) {
+		out[n++] = '"';
+	}
+	if (n < cap - 1U) {
+		out[n++] = ',';
+	}
+	if (n < cap - 1U) {
+		out[n++] = '"';
+	}
+	for (uint32_t i = 0U; password != nullptr && password[i] != '\0' && n < cap - 1U; i++) {
+		out[n++] = password[i];
+	}
+	if (n < cap - 1U) {
+		out[n++] = '"';
+	}
+	out[n] = '\0';
 }
 
-bool Esp8266Wifi::wifi_connected() const {
-	return wifi_connected_;
+command_state_e Esp8266Wifi::check_at(Esp8266Wifi *self, wifi_action_t *act) {
+#define ESP_CMD_AT	   "AT"
+#define ESP_AT_TIMEOUT 5000U
+	if (act->step == 0U) {
+		self->send_cmd(ESP_CMD_AT, ESP_AT_TIMEOUT);
+		act->step = 1U;
+		return COMMAND_STATE_WAITING;
+	}
+	return self->cmd_.state;
+#undef ESP_CMD_AT
+#undef ESP_AT_TIMEOUT
 }
 
-int Esp8266Wifi::test() {
-	return send_command("AT");
-}
+command_state_e Esp8266Wifi::connect(Esp8266Wifi *self, wifi_action_t *act) {
+#define ESP_CMD_AT		 "AT"
+#define ESP_CMD_ATE0	 "ATE0"
+#define ESP_CMD_CWMODE	 "AT+CWMODE=1"
+#define ESP_AT_TIMEOUT	 5000U
+#define ESP_JOIN_TIMEOUT 20000U
+	command_state_e cs = self->cmd_.state;
 
-int Esp8266Wifi::set_station_mode() {
-	return send_command("AT+CWMODE=1");
-}
-
-int Esp8266Wifi::connect_wifi(const char *ssid, const char *password) {
-	if (ssid == nullptr || password == nullptr || *ssid == '\0') {
-		return HAL_INVALID;
+	if (act->step == 0U) {
+		self->wifi_state_	  = WIFI_STATE_CONNECTING;
+		self->wifi_connected_ = false;
+		self->send_cmd(ESP_CMD_AT, ESP_AT_TIMEOUT);
+		act->step = 1U;
+		return COMMAND_STATE_WAITING;
+	}
+	if (cs == COMMAND_STATE_WAITING) {
+		return COMMAND_STATE_WAITING;
+	}
+	if (cs != COMMAND_STATE_OK) {
+		self->wifi_state_ = WIFI_STATE_FAILED;
+		return cs;
 	}
 
-	char command[ESP8266_MAX_COMMAND_LENGTH + 1U];
-	uint32_t length = 0U;
-	if (!append_text(command, &length, "AT+CWJAP=") || !append_quoted(command, &length, ssid) || !append_char(command, &length, ',') ||
-		!append_quoted(command, &length, password)) {
-		return HAL_INVALID;
+	switch (act->step) {
+	case 1U:
+		self->send_cmd(ESP_CMD_ATE0, ESP_AT_TIMEOUT);
+		act->step = 2U;
+		return COMMAND_STATE_WAITING;
+	case 2U:
+		self->send_cmd(ESP_CMD_CWMODE, ESP_AT_TIMEOUT);
+		act->step = 3U;
+		return COMMAND_STATE_WAITING;
+	case 3U:
+		build_join(self->line_, sizeof(self->line_), self->ssid_, self->password_);
+		self->send_cmd(self->line_, ESP_JOIN_TIMEOUT);
+		act->step = 4U;
+		return COMMAND_STATE_WAITING;
+	default:
+		self->wifi_state_ = WIFI_STATE_CONNECTED;
+		return COMMAND_STATE_OK;
 	}
-	command[length] = '\0';
-
-	int result = send_command(command);
-	if (result == HAL_OK) {
-		command_timeout_ms_ = ESP8266_JOIN_TIMEOUT_MS;
-	}
-	return result;
+#undef ESP_CMD_AT
+#undef ESP_CMD_ATE0
+#undef ESP_CMD_CWMODE
+#undef ESP_AT_TIMEOUT
+#undef ESP_JOIN_TIMEOUT
 }
 
-int Esp8266Wifi::disconnect_wifi() {
-	return send_command("AT+CWQAP");
+command_state_e Esp8266Wifi::disconnect(Esp8266Wifi *self, wifi_action_t *act) {
+#define ESP_CMD_CWQAP  "AT+CWQAP"
+#define ESP_AT_TIMEOUT 5000U
+	if (act->step == 0U) {
+		self->send_cmd(ESP_CMD_CWQAP, ESP_AT_TIMEOUT);
+		act->step = 1U;
+		return COMMAND_STATE_WAITING;
+	}
+	if (self->cmd_.state == COMMAND_STATE_OK) {
+		self->wifi_connected_ = false;
+		self->wifi_state_	  = WIFI_STATE_IDLE;
+	}
+	return self->cmd_.state;
+#undef ESP_CMD_CWQAP
+#undef ESP_AT_TIMEOUT
 }
