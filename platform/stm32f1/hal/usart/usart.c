@@ -28,7 +28,7 @@ int USART_Init(USART_Id_t id, uint32_t baudrate) {
 	}
 
 	uint32_t irq_mask = USART_IrqMask(id);
-	NVIC_ICER1 = irq_mask;
+	NVIC_ICER1		  = irq_mask;
 	PR_USART_InitPinsAndEnableClock(id);
 	usart->CR1 = 0U;
 	usart->CR2 = 0U;
@@ -36,9 +36,9 @@ int USART_Init(USART_Id_t id, uint32_t baudrate) {
 	usart->BRR = brr;
 
 	USART_Ring_Buffer_t *rx = &usart_rx_buffers[id];
-	rx->head = 0U;
-	rx->tail = 0U;
-	rx->overflow_count = 0U;
+	rx->head				= 0U;
+	rx->tail				= 0U;
+	rx->overflow_count		= 0U;
 
 	NVIC_ICPR1 = irq_mask;
 	usart->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE;
@@ -83,20 +83,20 @@ static int PR_USART_CalcBRR(uint32_t pclk_hz, uint32_t baudrate, uint32_t *brr) 
 static void PR_USART_InitPinsAndEnableClock(USART_Id_t id) {
 	switch (id) {
 	case USART_ID_1:
-		GPIO_Init(GPIOA, GPIO_PIN_9, GPIO_MODE_OUTPUT_50MHz, GPIO_CNF_AF_PP);
-		GPIO_Init(GPIOA, GPIO_PIN_10, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOATING);
+		GPIO_Init(GPIOA, GPIO_PIN_9, GPIO_MODE_OUTPUT_50MHz, GPIO_CNF_AF_PP);		// TX
+		GPIO_Init(GPIOA, GPIO_PIN_10, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOATING);	// RX
 		USART1_EN_CLOCK();
 		break;
 
 	case USART_ID_2:
-		GPIO_Init(GPIOA, GPIO_PIN_2, GPIO_MODE_OUTPUT_50MHz, GPIO_CNF_AF_PP);
-		GPIO_Init(GPIOA, GPIO_PIN_3, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOATING);
+		GPIO_Init(GPIOA, GPIO_PIN_2, GPIO_MODE_OUTPUT_50MHz, GPIO_CNF_AF_PP);	   // TX
+		GPIO_Init(GPIOA, GPIO_PIN_3, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOATING);	   // RX
 		USART2_EN_CLOCK();
 		break;
 
 	case USART_ID_3:
-		GPIO_Init(GPIOB, GPIO_PIN_10, GPIO_MODE_OUTPUT_50MHz, GPIO_CNF_AF_PP);
-		GPIO_Init(GPIOB, GPIO_PIN_11, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOATING);
+		GPIO_Init(GPIOB, GPIO_PIN_10, GPIO_MODE_OUTPUT_50MHz, GPIO_CNF_AF_PP);		// TX
+		GPIO_Init(GPIOB, GPIO_PIN_11, GPIO_MODE_INPUT, GPIO_CNF_INPUT_FLOATING);	// RX
 		USART3_EN_CLOCK();
 		break;
 
@@ -125,11 +125,11 @@ int USART_DeInit(USART_Id_t id) {
 	}
 
 	uint32_t irq_mask = USART_IrqMask(id);
-	NVIC_ICER1 = irq_mask;
-	usart->CR1 = 0U;
-	usart->CR2 = 0U;
-	usart->CR3 = 0U;
-	NVIC_ICPR1 = irq_mask;
+	NVIC_ICER1		  = irq_mask;
+	usart->CR1		  = 0U;
+	usart->CR2		  = 0U;
+	usart->CR3		  = 0U;
+	NVIC_ICPR1		  = irq_mask;
 
 	switch (id) {
 	case USART_ID_1:
@@ -163,6 +163,21 @@ int USART_Transmit_Byte(USART_Id_t id, uint8_t data) {
 	}
 
 	usart->DR = data;
+	return HAL_OK;
+}
+
+int USART_Transmit_String(USART_Id_t id, const char *str) {
+	if (str == NULL) {
+		return HAL_INVALID;
+	}
+
+	while (*str != '\0') {
+		int result = USART_Transmit_Byte(id, (uint8_t)*str++);
+		if (result != HAL_OK) {
+			return result;
+		}
+	}
+
 	return HAL_OK;
 }
 

@@ -60,6 +60,7 @@ typedef struct {
 int USART_Init(USART_Id_t id, uint32_t baudrate);
 int USART_DeInit(USART_Id_t id);
 int USART_Transmit_Byte(USART_Id_t id, uint8_t data);
+int USART_Transmit_String(USART_Id_t id, const char *str);
 int USART_Receive_Byte(USART_Id_t id, uint8_t *data);
 
 #endif	  //__USART__
