@@ -6,6 +6,7 @@ extern "C" {
 }
 
 #include "esp8266_wifi.h"
+#include "debug_log.h"
 
 #include "task_sys.h"
 #include "task_list.h"
@@ -17,7 +18,6 @@ const char WIFI_SSID[]	   = "Tr6r";
 const char WIFI_PASSWORD[] = "11111111";
 
 static bool wifi_init(Esp8266Wifi &wifi);
-static void send_uart(const char *message);
 
 int TaskSys::set_update_request_in_eeprom() {
 	eeprom_data_t data;
@@ -57,10 +57,11 @@ static bool wifi_init(Esp8266Wifi &wifi) {
 	GPIO_WritePin(GPIOA, GPIO_PIN_1, GPIO_HIGH);
 
 	if (wifi.init(USART_ID_2, 115200U) != HAL_OK) {
-		USART_Transmit_String(USART_ID_1, "Wifi init NG!\n");
+		LOG_SYS(DBG_LOG_LEVEL_1, "[WIFI] init NG!\n");
 		return false;
 	}
-	USART_Transmit_String(USART_ID_1, "Wifi init OK!\n");
+	LOG_SYS(DBG_LOG_LEVEL_1, "[WIFI] init OK!\n");
+
 	wifi.set_credentials(WIFI_SSID, WIFI_PASSWORD);
 	return true;
 }
@@ -84,14 +85,6 @@ void TaskSys::build_required_ready_mask() {
 	}
 }
 
-static void send_uart(const char *message) {
-	for (uint32_t i = 0; message[i] != '\0'; ++i) {
-		if (USART_Transmit_Byte(USART_ID_1, (uint8_t)message[i]) != HAL_OK) {
-			return;
-		}
-	}
-}
-
 void TaskSys::handle_wifi() {
 	wifi_action_id_e id;
 	command_state_e state;
@@ -101,9 +94,12 @@ void TaskSys::handle_wifi() {
 		return;
 	}
 	switch (id) {
-	case WIFI_CHECK_AT:
-		USART_Transmit_String(USART_ID_1, state == COMMAND_STATE_OK ? "AT OK!\n" : "AT FAIL!\n");
+	case WIFI_CHECK_AT: {
+		const char *msg = (state == COMMAND_STATE_OK) ? "[WIFI] AT OK!\n" : "[WIFI] AT FAIL!\n";
+		LOG_SYS(DBG_LOG_LEVEL_1, msg);
+
 		break;
+	}
 	case WIFI_CONNECT_AP:
 		USART_Transmit_String(USART_ID_1, state == COMMAND_STATE_OK ? "Wifi connected!\n" : "Wifi connect fail!\n");
 		if (state != COMMAND_STATE_OK)
