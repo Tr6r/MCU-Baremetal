@@ -191,6 +191,7 @@ static void USART_Rx_PushByte(USART_Id_t id, uint8_t data) {
 	}
 
 	rx->buffer[rx->head] = data;
+	__asm volatile("" ::: "memory");
 	rx->head			 = next;
 }
 
@@ -216,6 +217,7 @@ static int USART_Rx_PopByte(USART_Id_t id, uint8_t *data) {
 	}
 
 	*data	 = rx->buffer[rx->tail];
+	__asm volatile("" ::: "memory");
 	rx->tail = (uint16_t)((rx->tail + 1U) % USART_RX_BUFFER_SIZE);
 	return HAL_OK;
 }
