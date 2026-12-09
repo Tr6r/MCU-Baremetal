@@ -4,7 +4,7 @@
 #include "stm32f1.h"
 
 #define USART_TIMEOUT 100000U
-#define USART_RX_BUFFER_SIZE 256U
+#define USART_RX_BUFFER_SIZE 128U
 
 #define USART1_ADDRESS (PERIPHERAL_ADDRESS + 0x00013800U)
 #define USART2_ADDRESS (PERIPHERAL_ADDRESS + 0x00004400U)
@@ -22,6 +22,7 @@
 #define USART_SR_TXE  (1U << 7)
 
 #define USART_CR1_RXNEIE (1U << 5)
+#define USART_CR1_TXEIE	 (1U << 7)
 
 #define NVIC_ISER1 (*(volatile uint32_t *)0xE000E104U)
 #define NVIC_ICER1 (*(volatile uint32_t *)0xE000E184U)
@@ -59,6 +60,7 @@ typedef struct {
 
 int USART_Init(USART_Id_t id, uint32_t baudrate);
 int USART_DeInit(USART_Id_t id);
+uint16_t USART_Transmit(USART_Id_t id, const uint8_t *data, uint16_t len);
 int USART_Transmit_Byte(USART_Id_t id, uint8_t data);
 int USART_Transmit_String(USART_Id_t id, const char *str);
 int USART_Receive_Byte(USART_Id_t id, uint8_t *data);

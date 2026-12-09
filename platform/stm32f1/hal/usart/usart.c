@@ -4,6 +4,7 @@
 #include "usart.h"
 
 static USART_Ring_Buffer_t usart_rx_buffers[USART_ID_COUNT];
+static USART_Ring_Buffer_t usart_tx_buffers[USART_ID_COUNT];
 
 static int PR_USART_Select(USART_Id_t id, USART_TypeDef **usart, uint32_t *pclk_hz);
 static int PR_USART_CalcBRR(uint32_t pclk_hz, uint32_t baudrate, uint32_t *brr);
@@ -13,6 +14,8 @@ static uint32_t USART_IrqMask(USART_Id_t id);
 static void USART_Rx_PushByte(USART_Id_t id, uint8_t data);
 static void USART_Rx_Handler(USART_Id_t id);
 static int USART_Rx_PopByte(USART_Id_t id, uint8_t *data);
+static int USART_Tx_PushByte(USART_Id_t id, uint8_t data);
+static void USART_Tx_Handler(USART_Id_t id);
 
 static uint32_t USART_IrqMask(USART_Id_t id) {
 	return 1U << (5U + (uint32_t)id);
@@ -39,6 +42,11 @@ int USART_Init(USART_Id_t id, uint32_t baudrate) {
 	rx->head				= 0U;
 	rx->tail				= 0U;
 	rx->overflow_count		= 0U;
+
+	USART_Ring_Buffer_t *tx = &usart_tx_buffers[id];
+	tx->head				= 0U;
+	tx->tail				= 0U;
+	tx->overflow_count		= 0U;
 
 	NVIC_ICPR1 = irq_mask;
 	usart->CR1 = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE | USART_CR1_RXNEIE;
@@ -148,22 +156,29 @@ int USART_DeInit(USART_Id_t id) {
 	return HAL_OK;
 }
 
-int USART_Transmit_Byte(USART_Id_t id, uint8_t data) {
+uint16_t USART_Transmit(USART_Id_t id, const uint8_t *data, uint16_t len) {
 	USART_TypeDef *usart = USART_GetInstance(id);
-	if (usart == NULL) {
-		return HAL_INVALID;
+	if (usart == NULL || data == NULL) {
+		return 0U;
 	}
 	if ((usart->CR1 & (USART_CR1_UE | USART_CR1_TE)) != (USART_CR1_UE | USART_CR1_TE)) {
-		return HAL_NG;
+		return 0U;
 	}
 
-	int result = HAL_WaitBits(&usart->SR, USART_SR_TXE, USART_SR_TXE, USART_TIMEOUT);
-	if (result != HAL_OK) {
-		return result;
+	uint16_t n = 0U;
+	while (n < len && USART_Tx_PushByte(id, data[n]) == HAL_OK) {
+		n++;
 	}
 
-	usart->DR = data;
-	return HAL_OK;
+	if (n > 0U) {
+		usart->CR1 |= USART_CR1_TXEIE;
+	}
+
+	return n;
+}
+
+int USART_Transmit_Byte(USART_Id_t id, uint8_t data) {
+	return (USART_Transmit(id, &data, 1U) == 1U) ? HAL_OK : HAL_NG;
 }
 
 int USART_Transmit_String(USART_Id_t id, const char *str) {
@@ -171,14 +186,12 @@ int USART_Transmit_String(USART_Id_t id, const char *str) {
 		return HAL_INVALID;
 	}
 
-	while (*str != '\0') {
-		int result = USART_Transmit_Byte(id, (uint8_t)*str++);
-		if (result != HAL_OK) {
-			return result;
-		}
+	uint16_t len = 0U;
+	while (str[len] != '\0') {
+		len++;
 	}
 
-	return HAL_OK;
+	return (USART_Transmit(id, (const uint8_t *)str, len) == len) ? HAL_OK : HAL_NG;
 }
 
 static void USART_Rx_PushByte(USART_Id_t id, uint8_t data) {
@@ -222,6 +235,40 @@ static int USART_Rx_PopByte(USART_Id_t id, uint8_t *data) {
 	return HAL_OK;
 }
 
+static int USART_Tx_PushByte(USART_Id_t id, uint8_t data) {
+	USART_Ring_Buffer_t *tx = &usart_tx_buffers[id];
+	uint16_t next			= (uint16_t)((tx->head + 1U) % USART_RX_BUFFER_SIZE);
+
+	if (next == tx->tail) {
+		tx->overflow_count++;
+		return HAL_NG;
+	}
+
+	tx->buffer[tx->head] = data;
+	__asm volatile("" ::: "memory");
+	tx->head			 = next;
+	return HAL_OK;
+}
+
+static void USART_Tx_Handler(USART_Id_t id) {
+	USART_TypeDef *usart = USART_GetInstance(id);
+
+	if ((usart->CR1 & USART_CR1_TXEIE) == 0U || (usart->SR & USART_SR_TXE) == 0U) {
+		return;
+	}
+
+	USART_Ring_Buffer_t *tx = &usart_tx_buffers[id];
+	if (tx->tail == tx->head) {
+		usart->CR1 &= ~USART_CR1_TXEIE;
+		return;
+	}
+
+	uint8_t data = tx->buffer[tx->tail];
+	__asm volatile("" ::: "memory");
+	tx->tail  = (uint16_t)((tx->tail + 1U) % USART_RX_BUFFER_SIZE);
+	usart->DR = data;
+}
+
 int USART_Receive_Byte(USART_Id_t id, uint8_t *data) {
 	USART_TypeDef *usart = USART_GetInstance(id);
 	if (usart == NULL || data == NULL) {
@@ -236,12 +283,15 @@ int USART_Receive_Byte(USART_Id_t id, uint8_t *data) {
 
 void USART1_IRQHandler(void) {
 	USART_Rx_Handler(USART_ID_1);
+	USART_Tx_Handler(USART_ID_1);
 }
 
 void USART2_IRQHandler(void) {
 	USART_Rx_Handler(USART_ID_2);
+	USART_Tx_Handler(USART_ID_2);
 }
 
 void USART3_IRQHandler(void) {
 	USART_Rx_Handler(USART_ID_3);
+	USART_Tx_Handler(USART_ID_3);
 }
