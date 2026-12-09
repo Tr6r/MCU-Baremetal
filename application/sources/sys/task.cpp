@@ -41,10 +41,14 @@ void Task::run_events() {
 }
 
 void Task::loop() {
+	uint32_t period = baros_current_period();
+	if (period == 0U) {
+		period = 1U;
+	}
 	for (;;) {
 		run_events();
 		main_handler();
-		baros_delay(1);
+		baros_delay(period);
 	}
 }
 

@@ -24,6 +24,7 @@ static void tcb_init(tcb_t *self) {
 		self[i].priority  = THREAD_PRIO_0;
 		self[i].wake_tick = 0;
 		self[i].owner	  = NULL;
+		self[i].period_ms = 0;
 	}
 }
 
@@ -57,6 +58,7 @@ static void tcb_add_thread(tcb_t *self, const thread_cfg_t *cfg, uint32_t *stack
 	self->state			= THREAD_READY;
 	self->priority		= cfg->priority;
 	self->owner			= NULL;
+	self->period_ms		= cfg->period_ms;
 }
 
 void thread_idle_handler(void *argument) {

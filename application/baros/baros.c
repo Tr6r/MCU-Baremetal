@@ -15,7 +15,7 @@ static void baros_bind_self(baros_t *self, void *obj);
 static void *baros_obj_of(baros_t *self, uint32_t thread_id);
 
 static void baros_load_idle_thread(baros_t *self) {
-	thread_cfg_t idle = {.thread_id = 0, .func = thread_idle_handler, .argument = NULL, .priority = THREAD_PRIO_0};
+	static const thread_cfg_t idle = {.thread_id = 0, .func = thread_idle_handler, .argument = NULL, .priority = THREAD_PRIO_0, .period_ms = 0};
 	baros_load_thread(self, &idle, 1);
 }
 
@@ -103,6 +103,14 @@ uint32_t baros_get_task_id(void) {
 		return 0;
 	}
 	return scheduler_current(s)->thread_id;
+}
+
+uint32_t baros_current_period(void) {
+	scheduler_t *s = &g_baros.scheduler;
+	if (!s->started || s->current == NULL) {
+		return 1U;
+	}
+	return scheduler_current(s)->period_ms;
 }
 
 static void baros_bind_self(baros_t *self, void *obj) {

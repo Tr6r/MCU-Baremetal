@@ -35,6 +35,7 @@ typedef struct {
 	thread_func_t func;
 	void *argument;
 	thread_prio_e priority;
+	uint32_t period_ms;
 } thread_cfg_t;
 
 // Task control block
@@ -45,6 +46,7 @@ typedef struct {
 	thread_prio_e priority;
 	uint32_t thread_id;
 	void *owner;
+	uint32_t period_ms;
 } tcb_t;
 
 // tcb accessors
