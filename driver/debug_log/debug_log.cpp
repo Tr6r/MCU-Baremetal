@@ -5,21 +5,18 @@ extern "C" {
 #include "baros.h"
 }
 
-#include "task_list.h"
-
 #if DBG_LOG_ENABLE
 
-static const char *task_name(uint32_t task_id);
 static uint32_t utoa_u32(uint32_t value, char *out);
 
-void debug_log_write(uint32_t task_id, uint32_t level, const char *msg) {
+void debug_log_write(const char *tag, uint32_t level, const char *msg) {
 	char num[12];
 
 	USART_Transmit_String(USART_ID_1, "[");
 	utoa_u32(baros_millis(), num);
 	USART_Transmit_String(USART_ID_1, num);
 	USART_Transmit_String(USART_ID_1, "][");
-	USART_Transmit_String(USART_ID_1, task_name(task_id));
+	USART_Transmit_String(USART_ID_1, tag);
 	USART_Transmit_String(USART_ID_1, "][L");
 	utoa_u32(level, num);
 	USART_Transmit_String(USART_ID_1, num);
@@ -40,17 +37,6 @@ static uint32_t utoa_u32(uint32_t value, char *out) {
 	}
 	out[n] = '\0';
 	return n;
-}
-
-static const char *task_name(uint32_t task_id) {
-	switch (task_id) {
-	case TASK_ID_SYS:
-		return "TASK_SYS";
-	case TASK_ID_LED:
-		return "TASK_LED";
-	default:
-		return "?";
-	}
 }
 
 #endif
