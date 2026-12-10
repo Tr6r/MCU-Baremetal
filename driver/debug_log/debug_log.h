@@ -20,7 +20,6 @@ extern "C" {
 
 #define DBG_LOG_SYS  1
 #define DBG_LOG_LED  1
-#define DBG_LOG_WIFI 1
 
 #if DBG_LOG_ENABLE
 void debug_log_write(uint32_t task_id, uint32_t level, const char *msg);
@@ -31,11 +30,9 @@ void debug_log_write(uint32_t task_id, uint32_t level, const char *msg);
 
 #define LOG_SYS(level, msg)	 LOG_DBG_IF(DBG_LOG_SYS, TASK_ID_SYS, level, msg)
 #define LOG_LED(level, msg)	 LOG_DBG_IF(DBG_LOG_LED, TASK_ID_LED, level, msg)
-#define LOG_WIFI(level, msg) LOG_DBG_IF(DBG_LOG_WIFI, TASK_ID_WIFI, level, msg)
 #else
 #define LOG_SYS(level, msg)
 #define LOG_LED(level, msg)
-#define LOG_WIFI(level, msg)
 #endif
 
 #endif	  // __DEBUG_LOG__
