@@ -45,10 +45,12 @@ void Task::loop() {
 	if (period == 0U) {
 		period = 1U;
 	}
+	uint32_t next = baros_millis();
 	for (;;) {
 		run_events();
 		main_handler();
-		baros_delay(period);
+		next += period;
+		baros_delay_until(next);
 	}
 }
 
