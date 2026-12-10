@@ -53,7 +53,7 @@ static void baros_load_thread(baros_t *self, const thread_cfg_t *cfg, uint32_t n
 		tcb_t *t	 = &pool->threads[idx];
 
 		pool->add_thread(t, &cfg[i], &pool->stacks[idx][STACK_WORDS]);
-		scheduler_add_ready_thread(s, t);
+		scheduler_add_ready_thread(s, t, idx);
 
 		pool->thread_count++;
 	}

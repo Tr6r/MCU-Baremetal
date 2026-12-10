@@ -8,8 +8,8 @@
 
 static void ready_list_init(ready_list_t *self);
 static ready_node_t *get_next_node(scheduler_t *self);
-static void scheduler_remove_ready_thread(scheduler_t *self, tcb_t *t);
-static void scheduler_wake_expired(scheduler_t *self);
+static void scheduler_remove_ready_thread(scheduler_t *self, ready_node_t *n);
+static void scheduler_wake_expired(scheduler_t *self, thread_pool_t *pool);
 
 __attribute__((naked)) void PendSV_Handler(void) {
 	__asm volatile("mrs   r0, psp          \n"
@@ -55,10 +55,9 @@ static ready_node_t *get_next_node(scheduler_t *self) {
 	return n;
 }
 
-void scheduler_add_ready_thread(scheduler_t *self, tcb_t *t) {
+void scheduler_add_ready_thread(scheduler_t *self, tcb_t *t, uint32_t idx) {
 	ready_list_t *rl = &self->ready_list;
-	uint32_t i		 = (uint32_t)(t - g_baros.pool.threads);
-	ready_node_t *n	 = &rl->nodes[i];
+	ready_node_t *n	 = &rl->nodes[idx];
 	uint32_t p		 = (uint32_t)t->priority;
 
 	n->thread = t;
@@ -79,11 +78,9 @@ void scheduler_add_ready_thread(scheduler_t *self, tcb_t *t) {
 	t->state = THREAD_READY;
 }
 
-static void scheduler_remove_ready_thread(scheduler_t *self, tcb_t *t) {
+static void scheduler_remove_ready_thread(scheduler_t *self, ready_node_t *n) {
 	ready_list_t *rl = &self->ready_list;
-	uint32_t i		 = (uint32_t)(t - g_baros.pool.threads);
-	ready_node_t *n	 = &rl->nodes[i];
-	uint32_t p		 = (uint32_t)t->priority;
+	uint32_t p		 = (uint32_t)n->thread->priority;
 
 	if (n->next == n) {
 		rl->cursor[p] = NULL;
@@ -109,19 +106,18 @@ uint32_t *scheduler_next_thread(uint32_t *old_sp) {
 
 	// Remove from readly list if done
 	if (s->current->thread->state == THREAD_BLOCKED) {
-		scheduler_remove_ready_thread(s, s->current->thread);
+		scheduler_remove_ready_thread(s, s->current);
 	}
 
 	s->current = s->get_next_node(s);
 	return s->current->thread->sp;
 }
 
-static void scheduler_wake_expired(scheduler_t *self) {
-	thread_pool_t *pool = &g_baros.pool;
+static void scheduler_wake_expired(scheduler_t *self, thread_pool_t *pool) {
 	for (uint32_t i = 0; i < pool->thread_count; i++) {
 		tcb_t *t = &pool->threads[i];
 		if (t->state == THREAD_BLOCKED && (int32_t)(self->tick - t->wake_tick) >= 0) {
-			scheduler_add_ready_thread(self, t);	  // BLOCKED -> READY
+			scheduler_add_ready_thread(self, t, i);	  // BLOCKED -> READY
 		}
 	}
 }
@@ -134,6 +130,6 @@ void SysTick_Handler(void) {
 		return;
 	}
 
-	scheduler_wake_expired(s);
+	scheduler_wake_expired(s, &g_baros.pool);
 	SCB_PendSV_Set();
 }

@@ -44,7 +44,7 @@ static inline uint32_t scheduler_tick(const scheduler_t *self) {
 }
 
 void scheduler_init(scheduler_t *self);
-void scheduler_add_ready_thread(scheduler_t *self, tcb_t *t);
+void scheduler_add_ready_thread(scheduler_t *self, tcb_t *t, uint32_t idx);
 void scheduler_pick_first(scheduler_t *self);
 
 #endif	  //__SCHEDULER__
